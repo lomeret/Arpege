@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Refuses a commit whose message the CI would refuse.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+subject=$(git stripspace --strip-comments < "$1" | head -n 1)
+
+# Merges are not checked by the CI either; fixups are squashed before review.
+if git rev-parse -q --verify MERGE_HEAD > /dev/null; then exit 0; fi
+case "$subject" in
+  "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+esac
+
+bash "$root/.github/scripts/check_commits.sh" --subject "$subject"

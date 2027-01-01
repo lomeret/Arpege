@@ -63,6 +63,7 @@ locations.
 Requirements: [Flutter](https://docs.flutter.dev/get-started/install) (stable, ≥ 3.44).
 
 ```bash
+git config core.hooksPath .githooks   # once per clone: checks commit messages
 flutter pub get
 flutter run          # launches on the connected target (desktop or Android device)
 flutter analyze      # static analysis
