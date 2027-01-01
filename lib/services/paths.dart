@@ -59,6 +59,13 @@ class AppPaths implements StorageLocations {
     return dir;
   }
 
+  /// PDFs made from photos.
+  Future<Directory> scansDir() async {
+    final dir = Directory(p.join(await _base(), 'scans'));
+    await dir.create(recursive: true);
+    return dir;
+  }
+
   @override
   Future<File> libraryFile() async =>
       File(p.join((await configDir()).path, 'library.json'));

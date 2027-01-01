@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import 'state/editor_controller.dart';
+import 'widgets/scan_screen.dart';
 
 void _toast(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(
@@ -25,6 +26,18 @@ Future<void> pickAndOpenPdf(BuildContext context, EditorController editor) async
     await editor.openPdf(path);
   } catch (e) {
     if (context.mounted) _toast(context, 'Could not open the PDF: $e');
+  }
+}
+
+/// Opens the scan screen, then the score that came out of it.
+Future<void> scanScore(BuildContext context, EditorController editor) async {
+  final path = await showScanScreen(context);
+  if (path == null) return;
+  try {
+    await editor.openPdf(path);
+    if (context.mounted) _toast(context, 'Scan saved: $path');
+  } catch (e) {
+    if (context.mounted) _toast(context, 'Could not open the scan: $e');
   }
 }
 

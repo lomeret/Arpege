@@ -8,6 +8,7 @@ import 'services/annotation_repository.dart';
 import 'services/library_repository.dart';
 import 'services/paths.dart';
 import 'services/recent_files_repository.dart';
+import 'services/scan_repository.dart';
 import 'state/editor_controller.dart';
 import 'state/library_controller.dart';
 import 'theme.dart';
@@ -51,6 +52,7 @@ Future<void> main() async {
     library: library,
     annotations: annotations,
     recentFiles: recentFiles,
+    scans: FileScanRepository(locations: locations),
   ));
 }
 
@@ -58,18 +60,21 @@ class ArpegeApp extends StatelessWidget {
   final LibraryController library;
   final AnnotationRepository annotations;
   final RecentFilesRepository recentFiles;
+  final ScanRepository scans;
 
   const ArpegeApp({
     super.key,
     required this.library,
     required this.annotations,
     required this.recentFiles,
+    required this.scans,
   });
 
   @override
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        Provider<ScanRepository>.value(value: scans),
         ChangeNotifierProvider<LibraryController>.value(value: library),
         ChangeNotifierProvider<EditorController>(
           create: (_) => EditorController(
@@ -195,6 +200,8 @@ class _ArpegeHomeState extends State<ArpegeHome> {
   Map<ShortcutActivator, VoidCallback> _shortcuts(EditorController editor) => {
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
             pickAndOpenPdf(context, editor),
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            scanScore(context, editor),
         const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
             saveAnnotationsWithFeedback(context, editor),
         const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>

@@ -23,6 +23,11 @@ codebase across all three targets.
   genre, notes) and search.
 - **Setlists**: ordered lists of songs, previous/next song navigation.
 - **Recent files**.
+- **Scanning**: turns photos of paper scores (camera on Android, image files
+  everywhere) into a clean PDF. Each sheet is detected, cropped, straightened
+  and resized to A4, shadows are removed, and the result is pure black and
+  white at 300 dpi. Corners and darkness can be adjusted by hand. Everything
+  happens on the device.
 - **Annotated PDF export**: merges the annotations as vector graphics into a copy
   of the PDF.
 
@@ -31,6 +36,7 @@ locations.
 
 - Library and setlists: `~/Documents/Arpège/config/library.json`
 - Recent files: `~/Documents/Arpège/config/recent_files.json`
+- Scanned scores: `~/Documents/Arpège/scans/<name>.pdf`
 - Annotations (one per PDF): `~/Documents/Arpège/annotations/<name>_annotations.json`
 
 (On Android, these files live in the app's private documents folder.)
@@ -40,6 +46,7 @@ locations.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+O` | Open a PDF |
+| `Ctrl+N` | Scan a paper score |
 | `Ctrl+S` | Save annotations |
 | `Ctrl+E` | Export the annotated PDF |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
@@ -53,7 +60,7 @@ locations.
 
 ## Development
 
-Requirements: [Flutter](https://docs.flutter.dev/get-started/install) (stable, ≥ 3.24).
+Requirements: [Flutter](https://docs.flutter.dev/get-started/install) (stable, ≥ 3.44).
 
 ```bash
 flutter pub get
@@ -68,7 +75,7 @@ flutter analyze      # static analysis
 > The CI workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically
 > produces all three artifacts (Linux, Android, Windows).
 
-> **Minimum version: Flutter ≥ 3.41 / Dart ≥ 3.10.** Required by `pdfrx 2.4.7`.
+> **Minimum version: Flutter ≥ 3.44 / Dart ≥ 3.12.** Required by the locked `image_picker` packages (`pdfrx 2.4.7` needs 3.41).
 > An older version fails dependency resolution (`pdfrx requires SDK ^3.10.0`)
 > or compilation (`_PdfTextRenderBox is missing implementations`). On an
 > older version: `flutter upgrade`.
