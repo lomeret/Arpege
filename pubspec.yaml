@@ -1,7 +1,8 @@
 name: arpege
 description: "Arpège — PDF sheet music editor for musicians."
 publish_to: "none"
-version: 1.0.0+1
+# Maintained by release-please (see "Releasing" in the README): do not edit.
+version: 1.0.1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

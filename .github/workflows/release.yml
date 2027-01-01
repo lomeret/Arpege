@@ -1,117 +1,99 @@
 name: Build & Release Arpège
 
+# Pull request: checks + builds, kept as artifacts of the run.
+# Push on main:  same, then release-please opens or updates the release pull
+#                request. Once that one is merged, it creates the tag and the
+#                GitHub release, and the binaries are attached to it.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
-# Required to create the release and push its tag.
 permissions:
-  contents: write
+  contents: read
 
-# One run per branch/PR: successive pushes cancel the previous run.
+# Successive pushes on a pull request cancel the previous run. Runs on main
+# are never cancelled: one of them may be publishing a release.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
-  # Must satisfy pubspec.lock (sdks: flutter >=3.41.0 / dart >=3.10.0),
-  # otherwise `flutter pub get` fails on pdfrx. Aligned with the local SDK.
+  # Must satisfy pubspec.lock, otherwise `flutter pub get` fails.
+  # Aligned with the local SDK.
   FLUTTER_VERSION: "3.44.7"
 
 jobs:
   # --------------------------------------------------------------------------
-  # Computes the release tag / name / type from the triggering event.
+  # Fast feedback, before the long builds.
   # --------------------------------------------------------------------------
-  meta:
+  commits:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.m.outputs.version }}
-      build: ${{ steps.m.outputs.build }}
-      tag: ${{ steps.m.outputs.tag }}
-      title: ${{ steps.m.outputs.title }}
-      prerelease: ${{ steps.m.outputs.prerelease }}
-      publish: ${{ steps.m.outputs.publish }}
     steps:
-      # fetch-depth: 0 = full history, needed by `git rev-list --count`
-      # below (a shallow clone would always report 1).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Determine version, build number and tag
-        id: m
+      - name: Conventional Commits
         env:
-          EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: bash .github/scripts/check_commits.sh "$BASE" "$HEAD" "$TITLE"
+
+  checks:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      # Full history: a shallow clone would always count one commit below.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # Version: from pubspec.yaml, maintained by release-please.
+      # Build number: number of commits. It only grows along main, as the
+      # Android versionCode requires, and stays the same on a re-run.
+      - name: Version and build number
+        id: version
         run: |
           set -euo pipefail
-          # App version: from pubspec.yaml, without the "+build" (manual
-          # bump, a human decision).
-          VERSION=$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml | head -n1)
-          VERSION=${VERSION:-0.0.0}
-
-          # Build number: number of commits reaching this ref. Deterministic
-          # and monotonic (unlike github.run_number, which also moves on a
-          # plain re-run or a manual dispatch with no new commit). Used both
-          # for the release tag and the number embedded in the binaries
-          # (APK versionCode, Windows AppVersion, Debian revision).
+          VERSION=$(sed -nE 's/^version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          if [ -z "$VERSION" ]; then
+            echo "::error file=pubspec.yaml::No x.y.z version found"
+            exit 1
+          fi
           BUILD=$(git rev-list --count HEAD)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "Arpège $VERSION (build $BUILD)" >> "$GITHUB_STEP_SUMMARY"
 
-          case "$EVENT" in
-            push)
-              if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-                # Official release: the tag already exists (v1.2.3).
-                TAG="$REF_NAME"; TITLE="Arpège $REF_NAME"; PRE=false
-              else
-                # Every commit on main: a dated build, marked pre-release.
-                TAG="v${VERSION}-build.${BUILD}"; TITLE="Arpège ${VERSION} (build ${BUILD})"; PRE=true
-              fi
-              PUBLISH=true
-              ;;
-            pull_request)
-              TAG="pr-${PR_NUMBER}-build.${BUILD}"
-              TITLE="Arpège — PR #${PR_NUMBER} (build ${BUILD})"
-              PRE=true
-              # A PR from a fork only has a read-only token: still build it,
-              # but a release cannot be published.
-              if [ "$PR_REPO" = "$GITHUB_REPOSITORY" ]; then PUBLISH=true; else PUBLISH=false; fi
-              ;;
-            *)
-              TAG="v${VERSION}-manual.${BUILD}"; TITLE="Arpège ${VERSION} (manual ${BUILD})"
-              PRE=true; PUBLISH=true
-              ;;
-          esac
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
 
-          {
-            echo "version=$VERSION"
-            echo "build=$BUILD"
-            echo "tag=$TAG"
-            echo "title=$TITLE"
-            echo "prerelease=$PRE"
-            echo "publish=$PUBLISH"
-          } >> "$GITHUB_OUTPUT"
-          echo "→ tag=$TAG build=$BUILD prerelease=$PRE publish=$PUBLISH"
+      - run: flutter pub get
+
+      # Errors and warnings block; infos (deprecations…) are only listed.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Unit tests
+        run: flutter test
 
   # --------------------------------------------------------------------------
-  # Linux: .deb (installer/build_deb.py) + Android: .apk
+  # Builds
   # --------------------------------------------------------------------------
-  linux-android:
-    needs: meta
+  linux:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
+      - uses: actions/checkout@v7
 
       - name: Linux desktop toolchain
         run: |
@@ -126,50 +108,80 @@ jobs:
 
       - run: flutter pub get
 
-      # Blocking: pure logic (history, JSON serialization, search…), run
-      # once here rather than in every build job.
-      - name: Unit tests
-        run: flutter test
-
-      # Informational: must not block publishing a build.
-      - name: Analyze
-        continue-on-error: true
-        run: flutter analyze
-
-      # build_deb.py itself runs `flutter build linux --release`,
-      # then assembles the Debian tree and calls dpkg-deb → dist/*.deb
+      # Runs `flutter build linux --release`, then dpkg-deb → dist/*.deb
       - name: Build the .deb package
         env:
-          ARPEGE_BUILD_NUMBER: ${{ needs.meta.outputs.build }}
+          ARPEGE_BUILD_NUMBER: ${{ needs.checks.outputs.build }}
         run: python3 installer/build_deb.py
 
-      # --build-number: Android versionCode, must be a strictly increasing
-      # integer (required by the Play Store) — commit count fits well.
-      - name: Build the Android APK
-        run: flutter build apk --release --build-number=${{ needs.meta.outputs.build }}
-
-      - name: Rename the APK
-        run: |
-          mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk \
-             "dist/arpege-${{ needs.meta.outputs.version }}+${{ needs.meta.outputs.build }}.apk"
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: arpege-linux-android
-          path: |
-            dist/*.deb
-            dist/*.apk
+          name: arpege-linux
+          path: dist/*.deb
           if-no-files-found: error
 
-  # --------------------------------------------------------------------------
-  # Windows: .exe installer (Inno Setup via installer/build_installer.py)
-  # --------------------------------------------------------------------------
+  android:
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Every release must be signed with the same key: Android refuses to
+      # update an app whose key changed. Hence no fallback to the debug key
+      # on main. Pull requests never get access to the key.
+      - name: Release signing key
+        if: github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets are required on main (see \"Releasing\" in the README)"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE" | base64 --decode > android/app/upload-keystore.jks
+          printf '%s\n' \
+            "storeFile=upload-keystore.jks" \
+            "storePassword=$PASSWORD" \
+            "keyAlias=arpege" \
+            "keyPassword=$PASSWORD" > android/key.properties
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build the APK
+        env:
+          VERSION: ${{ needs.checks.outputs.version }}
+          BUILD: ${{ needs.checks.outputs.build }}
+        run: |
+          set -euo pipefail
+          flutter build apk --release --build-number="$BUILD"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/arpege-$VERSION-$BUILD.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arpege-android
+          path: dist/*.apk
+          if-no-files-found: error
+
   windows:
-    needs: meta
+    needs: checks
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Enable developer mode (pdfrx symlinks)
         shell: cmd
@@ -191,8 +203,8 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
-      # build_installer.py runs `flutter build windows --release`
-      # then compiles installer/arpege.iss → dist/Arpege-Setup-<version>.exe
+      # Runs `flutter build windows --release`, then compiles
+      # installer/arpege.iss → dist/Arpege-Setup-<version>.exe
       - name: Build the Windows installer
         shell: pwsh
         env:
@@ -200,83 +212,79 @@ jobs:
           # an accented character or emoji crashes the script after a
           # successful build.
           PYTHONUTF8: "1"
-          ARPEGE_BUILD_NUMBER: ${{ needs.meta.outputs.build }}
+          ARPEGE_BUILD_NUMBER: ${{ needs.checks.outputs.build }}
         run: python installer/build_installer.py
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arpege-windows
           path: dist/*.exe
           if-no-files-found: error
 
   # --------------------------------------------------------------------------
-  # Publishes the release with all 3 binaries
+  # Release. Runs after the builds: a failed build never leaves a tag or an
+  # empty release behind.
   # --------------------------------------------------------------------------
   release:
-    needs: [meta, linux-android, windows]
-    if: needs.meta.outputs.publish == 'true'
+    if: github.ref == 'refs/heads/main'
+    needs: [checks, linux, android, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: googleapis/release-please-action@v5
 
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Gather the binaries
-        run: |
-          set -euo pipefail
-          mkdir -p release
-          find artifacts -type f \( -name '*.apk' -o -name '*.exe' -o -name '*.deb' \) \
-            -exec cp {} release/ \;
-          ls -lh release
-
-      - name: Publish the release
+      # Asks whether the tag of this version is on this very commit, rather
+      # than relying on the output of the step above: a re-run after a failed
+      # upload still attaches the binaries.
+      - name: Is this commit a release?
+        id: tag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.meta.outputs.tag }}
-          TITLE: ${{ needs.meta.outputs.title }}
-          PRE: ${{ needs.meta.outputs.prerelease }}
-          # On a PR, GITHUB_SHA is the merge commit: tag the PR's HEAD instead.
-          TARGET: ${{ github.event.pull_request.head.sha || github.sha }}
+          TAG: v${{ needs.checks.outputs.version }}
         run: |
           set -euo pipefail
-          # A re-run reuses the same tag: start from a clean release.
-          # (the tag itself is kept — a manually pushed tag is never deleted)
-          gh release delete "$TAG" --yes 2>/dev/null || true
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
+            --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          if [ "$SHA" = "$GITHUB_SHA" ]; then
+            echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          fi
 
-          NOTES=$(printf '%s\n' \
-            "Automatic build of \`${TARGET:0:7}\` (${GITHUB_REF_NAME})." \
-            "" \
-            "| Platform | File | Install |" \
-            "| --- | --- | --- |" \
-            "| Android | \`.apk\` | Allow unknown sources, then open the file |" \
-            "| Windows | \`Arpege-Setup-*.exe\` | Double-click, follow the wizard |" \
-            "| Debian/Ubuntu | \`.deb\` | \`sudo apt install ./arpege_*_amd64.deb\` |" \
-            "" \
-            "> The APK is signed with the Flutter debug key (no release keystore configured).")
+      - uses: actions/download-artifact@v8
+        if: steps.tag.outputs.name
+        with:
+          path: release
+          merge-multiple: true
 
-          PRE_FLAG=""
-          if [ "$PRE" = "true" ]; then PRE_FLAG="--prerelease"; fi
-
-          gh release create "$TAG" \
-            --target "$TARGET" \
-            --title "$TITLE" \
-            --notes "$NOTES" \
-            $PRE_FLAG \
-            release/*
-
-      - name: Summary
+      - name: Attach the binaries
+        if: steps.tag.outputs.name
         env:
-          TAG: ${{ needs.meta.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
-          echo "Release published: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          cd release
+          sha256sum -- *.apk *.deb *.exe > SHA256SUMS
+          gh release upload "$TAG" --clobber -- *.apk *.deb *.exe SHA256SUMS
 
-  # Clear message when a fork PR cannot publish (read-only token).
-  fork-notice:
-    needs: [meta, linux-android, windows]
-    if: needs.meta.outputs.publish == 'false'
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "PR from a fork: binaries are available in the run's artifacts, no release published (read-only token)." >> "$GITHUB_STEP_SUMMARY"
+          # The changelog is already there; add how to install, once.
+          gh release view "$TAG" --json body --jq .body > ../notes.md
+          if ! grep -q '^### Install$' ../notes.md; then
+            cat >> ../notes.md <<'EOF'
+
+          ### Install
+
+          | Platform | File | Install |
+          | --- | --- | --- |
+          | Android | `.apk` | Allow unknown sources, then open the file |
+          | Windows | `Arpege-Setup-*.exe` | Double-click, follow the wizard |
+          | Debian/Ubuntu | `.deb` | `sudo apt install ./arpege_*_amd64.deb` |
+
+          > **Android, coming from 1.0.1 or earlier:** those versions were signed with temporary keys, so Android refuses the update. Export your annotated scores, uninstall Arpège, then install this version. Uninstalling deletes the annotations and the library kept in the app. Later updates install normally.
+          EOF
+            gh release edit "$TAG" --notes-file ../notes.md
+          fi
+          echo "Release published: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
