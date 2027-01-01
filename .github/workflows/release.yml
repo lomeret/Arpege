@@ -32,6 +32,9 @@ jobs:
   commits:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,8 +43,13 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          TITLE: ${{ github.event.pull_request.title }}
-        run: bash .github/scripts/check_commits.sh "$BASE" "$HEAD" "$TITLE"
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        # The title is read live: the event keeps the old one on a re-run.
+        run: |
+          set -euo pipefail
+          TITLE=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .title)
+          bash .github/scripts/check_commits.sh "$BASE" "$HEAD" "$TITLE"
 
   checks:
     runs-on: ubuntu-latest
