@@ -1,7 +1,8 @@
 name: arpege
 description: "Arpège — PDF sheet music editor for musicians."
 publish_to: "none"
-version: 1.0.0+1
+# Maintained by release-please (see "Releasing" in the README): do not edit.
+version: 1.0.1
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -14,6 +15,7 @@ dependencies:
   path: ^1.9.0
   path_provider: ^2.1.4
   file_picker: ^8.1.2
+  image_picker: ^1.2.0
   pdfrx: ^2.4.7
   syncfusion_flutter_pdf: ^27.1.48
 

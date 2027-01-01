@@ -23,6 +23,11 @@ codebase across all three targets.
   genre, notes) and search.
 - **Setlists**: ordered lists of songs, previous/next song navigation.
 - **Recent files**.
+- **Scanning**: turns photos of paper scores (camera on Android, image files
+  everywhere) into a clean PDF. Each sheet is detected, cropped, straightened
+  and resized to A4, shadows are removed, and the result is pure black and
+  white at 300 dpi. Corners and darkness can be adjusted by hand. Everything
+  happens on the device.
 - **Annotated PDF export**: merges the annotations as vector graphics into a copy
   of the PDF.
 
@@ -31,6 +36,7 @@ locations.
 
 - Library and setlists: `~/Documents/Arpège/config/library.json`
 - Recent files: `~/Documents/Arpège/config/recent_files.json`
+- Scanned scores: `~/Documents/Arpège/scans/<name>.pdf`
 - Annotations (one per PDF): `~/Documents/Arpège/annotations/<name>_annotations.json`
 
 (On Android, these files live in the app's private documents folder.)
@@ -40,6 +46,7 @@ locations.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+O` | Open a PDF |
+| `Ctrl+N` | Scan a paper score |
 | `Ctrl+S` | Save annotations |
 | `Ctrl+E` | Export the annotated PDF |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
@@ -53,9 +60,10 @@ locations.
 
 ## Development
 
-Requirements: [Flutter](https://docs.flutter.dev/get-started/install) (stable, ≥ 3.24).
+Requirements: [Flutter](https://docs.flutter.dev/get-started/install) (stable, ≥ 3.44).
 
 ```bash
+git config core.hooksPath .githooks   # once per clone: checks commit messages
 flutter pub get
 flutter run          # launches on the connected target (desktop or Android device)
 flutter analyze      # static analysis
@@ -65,10 +73,10 @@ flutter analyze      # static analysis
 
 > Flutter desktop builds are **host-only**: a Windows `.exe` is built on
 > Windows, a Linux binary on Linux. Android can be built from any host.
-> The CI workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically
+> The CI workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) automatically
 > produces all three artifacts (Linux, Android, Windows).
 
-> **Minimum version: Flutter ≥ 3.41 / Dart ≥ 3.10.** Required by `pdfrx 2.4.7`.
+> **Minimum version: Flutter ≥ 3.44 / Dart ≥ 3.12.** Required by the locked `image_picker` packages (`pdfrx 2.4.7` needs 3.41).
 > An older version fails dependency resolution (`pdfrx requires SDK ^3.10.0`)
 > or compilation (`_PdfTextRenderBox is missing implementations`). On an
 > older version: `flutter upgrade`.
@@ -120,6 +128,51 @@ flutter build windows           # direct equivalent
 To distribute the packaged app (Windows `.exe` installer or Debian `.deb`
 package), with build, install and uninstall instructions: see
 **[installer/README.md](installer/README.md)**.
+
+## Releasing
+
+Versions are computed by [release-please](https://github.com/googleapis/release-please)
+from the commit messages, which follow
+[Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit | Version |
+| --- | --- |
+| `fix: …`, `perf: …` | patch: 1.0.1 → 1.0.2 |
+| `feat: …` | minor: 1.0.1 → 1.1.0 |
+| `feat!: …`, `fix!: …`, or a `BREAKING CHANGE: …` footer | major: 1.0.1 → 2.0.0 |
+| `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `style` | no release |
+
+A release takes the highest level among its commits, once. A change is
+**breaking** when users lose something or have to act when updating: existing
+files no longer readable, platform dropped, forced reinstall. `feat` and `fix`
+are for what users notice; a dependency or CI update is `build` or `ci`.
+
+After each push on `main`, release-please opens or updates a pull request with
+the next version and the changelog. **Merging it publishes a pre-release**: tag,
+GitHub release, and the three binaries. Never edit the version by hand.
+
+Once it has been tried, **promote it to "Latest"**: *Actions → Promote a release
+to latest → Run workflow*. Leave the tag empty for the highest version, or give
+an older one to roll back.
+
+### One-time setup on GitHub
+
+1. *Settings → Actions → General*: tick **Allow GitHub Actions to create and
+   approve pull requests**.
+2. Create the Android signing key, with a password made of letters and digits
+   only, outside the repository:
+
+   ```bash
+   keytool -genkeypair -v -storetype PKCS12 -keystore arpege-release.jks \
+     -alias arpege -keyalg RSA -keysize 4096 -validity 10000
+   base64 -w0 arpege-release.jks    # value of the first secret below
+   ```
+
+3. *Settings → Secrets and variables → Actions*: add `ANDROID_KEYSTORE_BASE64`
+   and `ANDROID_KEYSTORE_PASSWORD`. Builds on `main` fail without them.
+
+> ⚠️ Back up the key and its password. If they are lost, users have to
+> uninstall the app, and lose their data, to get the next version.
 
 ## Architecture
 

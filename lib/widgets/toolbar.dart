@@ -49,6 +49,12 @@ class ArpegeToolbar extends StatelessWidget {
               label: const Text('Open'),
               onPressed: () => pickAndOpenPdf(context, editor),
             ),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.document_scanner_outlined, size: 18),
+              label: const Text('Scan'),
+              onPressed: () => scanScore(context, editor),
+            ),
             _sep(),
             _iconBtn(Icons.chevron_left, 'Previous page (←)',
                 hasPdf ? editor.prevPage : null),
