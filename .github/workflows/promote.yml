@@ -1,0 +1,46 @@
+name: Promote a release to latest
+
+# Releases are published as pre-releases, to be tried first. Run this from
+# the Actions tab to turn one into the "Latest" release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to promote, e.g. v1.1.0 (empty: the highest version)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Promote
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            # Only vX.Y.Z: leaves out the former v1.0.0-build.N releases.
+            TAG=$(gh release list --limit 100 --exclude-drafts --json tagName --jq '.[].tagName' \
+              | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::No release to promote (tag: '$TAG', expected vX.Y.Z)"
+            exit 1
+          fi
+
+          # Never offer a release whose binaries failed to upload.
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for pattern in '\.apk$' '\.deb$' '\.exe$' '^SHA256SUMS$'; do
+            if ! grep -qE "$pattern" <<< "$ASSETS"; then
+              echo "::error::$TAG has no file matching $pattern"
+              exit 1
+            fi
+          done
+
+          gh release edit "$TAG" --prerelease=false --latest
+          echo "$TAG is now the latest release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

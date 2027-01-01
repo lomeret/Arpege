@@ -3,7 +3,8 @@ name: Build & Release Arpège
 # Pull request: checks + builds, kept as artifacts of the run.
 # Push on main:  same, then release-please opens or updates the release pull
 #                request. Once that one is merged, it creates the tag and the
-#                GitHub release, and the binaries are attached to it.
+#                GitHub release, and the binaries are attached to it. It stays
+#                a pre-release until promoted (promote.yml).
 on:
   push:
     branches: [main]
@@ -243,6 +244,17 @@ jobs:
       pull-requests: write
     steps:
       - uses: googleapis/release-please-action@v5
+        id: release
+
+      # Before the upload, so that an incomplete release is never "Latest".
+      # Only on creation: a re-run must not demote a promoted release.
+      - name: Mark the new release as a pre-release
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release edit "$TAG" --prerelease
 
       # Asks whether the tag of this version is on this very commit, rather
       # than relying on the output of the step above: a re-run after a failed

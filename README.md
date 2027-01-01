@@ -148,8 +148,12 @@ files no longer readable, platform dropped, forced reinstall. `feat` and `fix`
 are for what users notice; a dependency or CI update is `build` or `ci`.
 
 After each push on `main`, release-please opens or updates a pull request with
-the next version and the changelog. **Merging it publishes the release**: tag,
+the next version and the changelog. **Merging it publishes a pre-release**: tag,
 GitHub release, and the three binaries. Never edit the version by hand.
+
+Once it has been tried, **promote it to "Latest"**: *Actions → Promote a release
+to latest → Run workflow*. Leave the tag empty for the highest version, or give
+an older one to roll back.
 
 ### One-time setup on GitHub
 
